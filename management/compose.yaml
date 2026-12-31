@@ -201,9 +201,9 @@ services:
     volumes:
       - ${CONFIG_FOLDER}/paperless_pgdata:/var/lib/postgresql
     environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${PAPERLESS_POSTGRES_DB}
+      POSTGRES_USER: ${PAPERLESS_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${PAPERLESS_POSTGRES_PASSWORD}
 
   webserver:
     image: ghcr.io/paperless-ngx/paperless-ngx:latest
@@ -222,6 +222,7 @@ services:
     environment:
       PAPERLESS_REDIS: redis://broker:6379
       PAPERLESS_DBHOST: paperless-db
+      PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET_KEY}
 
   vaultwarden:
     image: vaultwarden/server:latest
