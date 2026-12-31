@@ -109,7 +109,7 @@ services:
       - DATABASE_PASSWORD=${DB_PASSWORD}
       - BOOKLORE_PORT=${BOOKLORE_PORT}
     depends_on:
-      mariadb_grimmory:
+      mariadb:
         condition: service_healthy
     ports:
       - "${BOOKLORE_PORT}:${BOOKLORE_PORT}"
