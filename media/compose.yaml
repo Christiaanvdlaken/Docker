@@ -92,7 +92,7 @@ services:
       - DNS_UPDATE=yes
     restart: unless-stopped
 
-  Grimmory:
+  grimmory:
     image: grimmory/grimmory:latest # successor to booklore
     # Alternative: Use GitHub Container Registry
     # image: ghcr.io/booklore-app/booklore:latest
@@ -109,7 +109,7 @@ services:
       - DATABASE_PASSWORD=${DB_PASSWORD}
       - BOOKLORE_PORT=${BOOKLORE_PORT}
     depends_on:
-      mariadb:
+      mariadb_grimmory:
         condition: service_healthy
     ports:
       - "${BOOKLORE_PORT}:${BOOKLORE_PORT}"
@@ -129,7 +129,7 @@ services:
 
   mariadb:
     image: lscr.io/linuxserver/mariadb:11.4.5
-    container_name: mariadb
+    container_name: mariadb_grimmory
     environment:
       - PUID=${DB_USER_ID}
       - PGID=${DB_GROUP_ID}
@@ -319,8 +319,8 @@ services:
     networks:
       - soulseek_net
     ports:
-      - "${PORT_HTTP}:5030"
-      - "${PORT_HTTPS}:5031"
+      - "${SLSKD_PORT_HTTP}:5030"
+      - "${SLSKD_PORT_HTTPS}:5031"
       - "50300:50300"
     environment:
       - SLSKD_REMOTE_CONFIGURATION=true
