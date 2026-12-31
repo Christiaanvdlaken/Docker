@@ -70,29 +70,29 @@ services:
     networks:
       - docker_net
 
-  mealie:
-    image: ghcr.io/mealie-recipes/mealie:latest
-    container_name: mealie
-    ports:
-      - "${MEALIE_PORT}:9000"
-    deploy:
-      resources:
-        limits:
-          memory: 1000M
-    dns:
-      - 1.1.1.1 # force cloudflare DNS
-      - 8.8.8.8 # force google DNS
-    volumes:
-      - ${CONFIG_FOLDER}/mealie:/app/data/
-    environment:
-      - ALLOW_SIGNUP=${ALLOW_SIGNUP}
-      - PUID=${PUID}
-      - PGID=${PGID}
-      - TZ=${TZ}
-      - BASE_URL=${BASE_URL}:${MEALIE_PORT}
-      - DEFAULT_GROUP=${DEFAULT_GROUP}
-      - DEFAULT_EMAIL=${DEFAULT_EMAIL}
-    restart: always
+  # mealie:
+  #   image: ghcr.io/mealie-recipes/mealie:latest
+  #   container_name: mealie
+  #   ports:
+  #     - "${MEALIE_PORT}:9000"
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 1000M
+  #   dns:
+  #     - 1.1.1.1 # force cloudflare DNS
+  #     - 8.8.8.8 # force google DNS
+  #   volumes:
+  #     - ${CONFIG_FOLDER}/mealie:/app/data/
+  #   environment:
+  #     - ALLOW_SIGNUP=${ALLOW_SIGNUP}
+  #     - PUID=${PUID}
+  #     - PGID=${PGID}
+  #     - TZ=${TZ}
+  #     - BASE_URL=${BASE_URL}:${MEALIE_PORT}
+  #     - DEFAULT_GROUP=${DEFAULT_GROUP}
+  #     - DEFAULT_EMAIL=${DEFAULT_EMAIL}
+  #   restart: always
 
   nextcloud-app:
     image: nextcloud
@@ -136,6 +136,63 @@ services:
     image: redis:alpine
     restart: always
     container_name: nextcloud-redis
+
+  norish:
+    image: norishapp/norish:latest
+    container_name: norish-app
+    restart: always
+    dns:
+      - 1.1.1.1 # force cloudflare DNS
+      - 8.8.8.8 # force google DNS
+    ports:
+      - "${NORISH_PORT:-3000}:3000"
+    volumes:
+      - ${CONFIG_FOLDER}/norish_data:/app/uploads
+    environment:
+      AUTH_URL: ${NORISH_AUTH_URL:-http://localhost:3000}
+      DATABASE_URL: postgres://postgres:${NORISH_DB_PASSWORD}@norish-db:5432/norish
+      OBSCURA_ENDPOINT: ws://norish-obscura:9222
+      OBSCURA_CDP_TOKEN: ${NORISH_OBSCURA_CDP_TOKEN}
+      VALKEY_URL: valkey://norish-valkey:6379
+      UPLOADS_DIR: /app/uploads
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'node -e "require(''http'').get(''http://localhost:3000'' + (process.env.NEXT_PUBLIC_BASE_PATH || '''') + ''/api/v1/health/live'', r => process.exit(r.statusCode===200?0:1))"',
+        ]
+      interval: 1m
+      timeout: 15s
+      retries: 3
+      start_period: 1m
+    depends_on:
+      - norish-db
+      - norish-valkey
+
+  norish-db:
+    image: postgres:17-alpine
+    container_name: norish-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${NORISH_DB_PASSWORD}
+      POSTGRES_DB: norish
+    volumes:
+      - ${CONFIG_FOLDER}/norish_db_data:/var/lib/postgresql/data
+
+  norish-obscura:
+    image: norishapp/obscura:0.2.7-norish.1
+    container_name: norish-obscura
+    restart: unless-stopped
+    environment:
+      OBSCURA_CDP_TOKEN: ${NORISH_OBSCURA_CDP_TOKEN}
+
+  norish-valkey:
+    image: valkey/valkey:9
+    container_name: norish-valkey
+    restart: unless-stopped
+    volumes:
+      - ${CONFIG_FOLDER}/norish_valkey_data:/data
 
   paperless-db:
     image: docker.io/library/postgres:18
@@ -198,3 +255,6 @@ networks:
 volumes:
   eurooffice_data:
   eurooffice_logs:
+  norish_data:
+  norish_db_data:
+  norish_valkey_data:
