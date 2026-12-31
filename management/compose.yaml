@@ -1,0 +1,200 @@
+services:
+  broker:
+    image: docker.io/library/redis:8
+    restart: unless-stopped
+    container_name: paperless_broker
+    volumes:
+      - ${CONFIG_FOLDER}/paperless/redisdata:/data
+
+  donetick:
+    image: donetick/donetick
+    container_name: donetick
+    restart: unless-stopped
+    dns:
+      - 1.1.1.1 # force cloudflare DNS
+      - 8.8.8.8 # force google DNS
+    ports:
+      - "${DONETICK_PORT}:2021"
+    volumes:
+      - ${CONFIG_FOLDER}/donetick/data:/donetick-data
+      - ${CONFIG_FOLDER}/donetick/config:/config
+    environment:
+      - DT_ENV=selfhosted
+      - DT_SQLITE_PATH=/donetick-data/donetick.db
+      - TZ=${TZ}
+      - DT_JWT_SECRET=${DT_JWT_SECRET_DONETICK}
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:2021/api/v1/health || exit 1
+      start_period: 1m
+      timeout: 5s
+      interval: 1m
+      retries: 3
+
+  euro-office-documentserver:
+    image: ghcr.io/euro-office/documentserver:latest
+    container_name: euro-office-documentserver
+    restart: always
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    ports:
+      - "${EUROOFFICE_PORT:-8081}:80"
+    environment:
+      - JWT_ENABLED=true
+      - JWT_SECRET=${EUROOFFICE_JWT_SECRET:-your-secret}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/healthcheck"]
+      interval: 30s
+      retries: 5
+      start_period: 60s
+      timeout: 10s
+    stdin_open: true
+    stop_grace_period: 60s
+    volumes:
+      - eurooffice_data:/var/lib/euro-office/documentserver
+      - eurooffice_logs:/var/log/euro-office/documentserver
+
+  homepage:
+    image: ghcr.io/gethomepage/homepage:latest
+    container_name: homepage
+    environment:
+      HOMEPAGE_ALLOWED_HOSTS: ${HOMEPAGE_ALLOWED_HOSTS}
+      PUID: ${PUID}
+      PGID: ${PGID}
+    ports:
+      - "${HOMEPAGE_PORT}:3000"
+    volumes:
+      - ${CONFIG_FOLDER}/homepage:/config
+      - /var/run/docker.sock:/var/run/docker.sock:ro # Mount de Docker socket zodat de container andere containers kan aansturen
+    restart: unless-stopped
+    networks:
+      - docker_net
+
+  mealie:
+    image: ghcr.io/mealie-recipes/mealie:latest
+    container_name: mealie
+    ports:
+      - "${MEALIE_PORT}:9000"
+    deploy:
+      resources:
+        limits:
+          memory: 1000M
+    dns:
+      - 1.1.1.1 # force cloudflare DNS
+      - 8.8.8.8 # force google DNS
+    volumes:
+      - ${CONFIG_FOLDER}/mealie:/app/data/
+    environment:
+      - ALLOW_SIGNUP=${ALLOW_SIGNUP}
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - BASE_URL=${BASE_URL}:${MEALIE_PORT}
+      - DEFAULT_GROUP=${DEFAULT_GROUP}
+      - DEFAULT_EMAIL=${DEFAULT_EMAIL}
+    restart: always
+
+  nextcloud-app:
+    image: nextcloud
+    restart: always
+    container_name: nextcloud
+    dns:
+      - 1.1.1.1 # force cloudflare DNS
+      - 8.8.8.8 # force google DNS
+    ports:
+      - "${NEXTCLOUD_PORT:-8080}:80"
+    depends_on:
+      - nextcloud-redis
+      - nextcloud-db
+    volumes:
+      - ${CONFIG_FOLDER}/nextcloud/html:/var/www/html
+    environment:
+      - MYSQL_PASSWORD=${NEXTCLOUD_DB_PASSWORD}
+      - MYSQL_DATABASE=nextcloud
+      - MYSQL_USER=nextcloud
+      - MYSQL_HOST=nextcloud-db
+      - TZ=${TZ}
+
+  nextcloud-db:
+    image: mariadb:lts
+    restart: always
+    command: --transaction-isolation=READ-COMMITTED
+    container_name: nextcloud-db
+    dns:
+      - 1.1.1.1 # force cloudflare DNS
+      - 8.8.8.8 # force google DNS
+    volumes:
+      - ${CONFIG_FOLDER}/nextcloud/db:/var/lib/mysql
+    environment:
+      - MYSQL_ROOT_PASSWORD=${DB_ROOT_PASSWORD}
+      - MYSQL_PASSWORD=${NEXTCLOUD_DB_PASSWORD}
+      - MYSQL_DATABASE=nextcloud
+      - MYSQL_USER=nextcloud
+      - TZ=${TZ}
+
+  nextcloud-redis:
+    image: redis:alpine
+    restart: always
+    container_name: nextcloud-redis
+
+  paperless-db:
+    image: docker.io/library/postgres:18
+    restart: unless-stopped
+    container_name: paperless_db
+    volumes:
+      - ${CONFIG_FOLDER}/paperless_pgdata:/var/lib/postgresql
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+  webserver:
+    image: ghcr.io/paperless-ngx/paperless-ngx:latest
+    container_name: paperless
+    restart: unless-stopped
+    depends_on:
+      - paperless-db
+      - broker
+    ports:
+      - "${PAPERLESS_PORT}:8000"
+    volumes:
+      - ${CONFIG_FOLDER}/paperless/data:/usr/src/paperless/data
+      - ${NAS_FOLDER}/paperless:/usr/src/paperless/media
+      - ${CONFIG_FOLDER}/paperless/export:/usr/src/paperless/export
+      - ${CONFIG_FOLDER}/paperless/consume:/usr/src/paperless/consume
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_DBHOST: paperless-db
+
+  vaultwarden:
+    image: vaultwarden/server:latest
+    container_name: vaultwarden
+    restart: always
+    environment:
+      SIGNUPS_ALLOWED: "true"
+    volumes:
+      - ${CONFIG_FOLDER}/vaultwarden:/data/
+    ports:
+      - "${VAULTWARDEN_PORT}:80"
+
+  wallos:
+    container_name: wallos
+    image: bellamy/wallos:latest
+    ports:
+      - "${WALLOS_PORT}:80"
+    environment:
+      - TZ=${TZ}
+    volumes:
+      - ${CONFIG_FOLDER}/wallos/db:/var/www/html/db
+      - ${CONFIG_FOLDER}/wallos/logos:/var/www/html/images/uploads/logos
+    restart: unless-stopped
+    networks:
+      - docker_net
+
+networks:
+  docker_net:
+    external: true
+
+volumes:
+  eurooffice_data:
+  eurooffice_logs:

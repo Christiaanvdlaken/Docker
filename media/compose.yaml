@@ -1,0 +1,369 @@
+services:
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    networks:
+      - media_net
+    dns:
+      - 1.1.1.1 # force cloudflare DNS
+      - 8.8.8.8 # force google DNS
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - UMASK=${UMASK}
+      - TZ=${TZ}
+    volumes:
+      - ${CONFIG_FOLDER}/bazarr:/config
+      - ${DATA_FOLDER}:/data/media
+    ports:
+      - "${BAZARR_PORT}:777"
+    restart: unless-stopped
+
+  dispatcharr:
+    image: ghcr.io/dispatcharr/dispatcharr:latest
+    container_name: dispatcharr
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    volumes:
+      - ${CONFIG_FOLDER}/dispatcharr/dispatcharr_data:/data
+    environment:
+      - DISPATCHARR_ENV=aio
+      - REDIS_HOST=localhost
+      - CELERY_BROKER_URL=redis://localhost:6379/0
+      - DISPATCHARR_LOG_LEVEL=info
+    restart: unless-stopped
+
+  gluetun:
+    # VPN gateway for qBittorrent, SABnzbd, Prowlarr and Dispatcharr.
+    image: qmcgaw/gluetun
+    container_name: gluetun
+    hostname: gluetun
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    networks:
+      - media_net
+    ports:
+      - "${WEBUI_PORT_QBIT}:${WEBUI_PORT_QBIT}"
+      - "6881:6881"
+      - "6881:6881/udp"
+      - "${SABNZBD_PORT}:8080"
+      - "${PROWLARR_PORT}:9696"
+      - "8000:8000"
+      - "${DISPATCHARR_PORT}:9191"
+    volumes:
+      - ${CONFIG_FOLDER}/gluetun:/gluetun
+    environment:
+      - VPN_SERVICE_PROVIDER=mullvad
+      - VPN_TYPE=wireguard
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY}
+      - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES}
+      - SERVER_CITIES=Amsterdam
+      - FIREWALL_OUTBOUND_SUBNETS=192.168.1.0/24
+      - DNS_UPDATE=yes
+    restart: unless-stopped
+
+  gluetun_nzbdav:
+    # Separate VPN gateway and network namespace for NZBDAV only.
+    image: qmcgaw/gluetun
+    container_name: gluetun_nzbdav
+    hostname: gluetun_nzbdav
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    networks:
+      - nzbdav_vpn_net
+    ports:
+      - "${NZBDAV_PORT}:3000"
+    volumes:
+      - ${CONFIG_FOLDER}/gluetun_nzbdav:/gluetun
+    environment:
+      - VPN_SERVICE_PROVIDER=mullvad
+      - VPN_TYPE=wireguard
+      - WIREGUARD_PRIVATE_KEY=${NZBDAV_WIREGUARD_PRIVATE_KEY}
+      - WIREGUARD_ADDRESSES=${NZBDAV_WIREGUARD_ADDRESSES}
+      - SERVER_CITIES=Amsterdam
+      - FIREWALL_OUTBOUND_SUBNETS=192.168.1.0/24
+      - DNS_UPDATE=yes
+    restart: unless-stopped
+
+  Grimmory:
+    image: grimmory/grimmory:latest # successor to booklore
+    # Alternative: Use GitHub Container Registry
+    # image: ghcr.io/booklore-app/booklore:latest
+    container_name: booklore
+    dns:
+      - 1.1.1.1 # force cloudflare DNS
+      - 8.8.8.8 # force google DNS
+    environment:
+      - USER_ID=${PUID}
+      - GROUP_ID=${PGID}
+      - TZ=${TZ}
+      - DATABASE_URL=${DATABASE_URL}
+      - DATABASE_USERNAME=${DB_USER}
+      - DATABASE_PASSWORD=${DB_PASSWORD}
+      - BOOKLORE_PORT=${BOOKLORE_PORT}
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    ports:
+      - "${BOOKLORE_PORT}:${BOOKLORE_PORT}"
+    volumes:
+      - ${CONFIG_FOLDER}/booklore/data:/app/data
+      - ${DATA_FOLDER}/media/books:/books
+      - ${CONFIG_FOLDER}/booklore/bookdrop:/bookdrop
+    healthcheck:
+      test: wget -q -O - http://localhost:${BOOKLORE_PORT}/api/v1/healthcheck
+      interval: 60s
+      retries: 5
+      start_period: 60s
+      timeout: 10s
+    restart: unless-stopped
+    networks:
+      - docker_net
+
+  mariadb:
+    image: lscr.io/linuxserver/mariadb:11.4.5
+    container_name: mariadb
+    environment:
+      - PUID=${DB_USER_ID}
+      - PGID=${DB_GROUP_ID}
+      - TZ=${TZ}
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+      - MYSQL_DATABASE=${MYSQL_DATABASE}
+      - MYSQL_USER=${DB_USER}
+      - MYSQL_PASSWORD=${DB_PASSWORD}
+    volumes:
+      - ${CONFIG_FOLDER}/booklore/mariadb/config:/config
+    restart: unless-stopped
+    networks:
+      - docker_net
+    healthcheck:
+      test: [ "CMD", "mariadb-admin", "ping", "-h", "localhost" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  movie-roulette:
+    image: sahara101/movie-roulette:latest
+    container_name: movie-roulette
+    ports:
+      - "${MOVIE_ROULETTE_PORT}:4000"
+    volumes:
+      - ${CONFIG_FOLDER}/movie_roulette:/app/data
+    restart: unless-stopped
+    networks:
+      - docker_net
+
+  nzbdav:
+    image: nzbdav/nzbdav:latest
+    container_name: nzbdav
+    restart: unless-stopped
+    network_mode: service:gluetun_nzbdav
+    depends_on:
+      - gluetun_nzbdav
+    healthcheck:
+      test: curl -f http://localhost:3000/health || exit 1
+      interval: 1m
+      retries: 3
+      start_period: 5s
+      timeout: 5s
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - UPGRADE=0.6.0
+    volumes:
+      - ${CONFIG_FOLDER}/nzbdav:/config
+      - ${DATA_FOLDER}:/data
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - UMASK=${UMASK}
+      - TZ=${TZ}
+    volumes:
+      - ${CONFIG_FOLDER}/prowlarr:/config
+      - ${DATA_FOLDER}:/data
+    restart: unless-stopped
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:4.6.0
+    container_name: qbittorrent
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    labels:
+      - "com.centurylinklabs.watchtower.enable=false"
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - UMASK=${UMASK}
+      - WEBUI_PORT=${WEBUI_PORT_QBIT}
+    volumes:
+      - ${CONFIG_FOLDER}/qbittorrent:/config
+      - ${DATA_FOLDER}/torrents:/data/torrents:rw
+    restart: unless-stopped
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    networks:
+      - media_net
+    dns:
+      - 1.1.1.1 # force cloudflare DNS
+      - 8.8.8.8 # force google DNS
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - UMASK=${UMASK}
+    volumes:
+      - ${CONFIG_FOLDER}/radarr:/config
+      - ${DATA_FOLDER}:/data
+    ports:
+      - "${RADARR_PORT}:7878"
+    restart: unless-stopped
+
+  sabnzbd:
+    image: lscr.io/linuxserver/sabnzbd:latest
+    container_name: sabnzbd
+    network_mode: service:gluetun
+    depends_on:
+      - gluetun
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ${CONFIG_FOLDER}/sabnzbd:/config
+      - ${DATA_FOLDER}/usenet:/data/usenet:rw
+    restart: unless-stopped
+
+  seerr:
+    image: ghcr.io/seerr-team/seerr:latest
+    init: true
+    container_name: seerr
+    networks:
+      - media_net
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    environment:
+      - LOG_LEVEL=debug
+      - TZ=${TZ}
+    ports:
+      - "${SEERR_PORT}:5055"
+    volumes:
+      - ${CONFIG_FOLDER}/seerr:/app/config
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:5055/api/v1/status || exit 1
+      start_period: 20s
+      timeout: 3s
+      interval: 15s
+      retries: 3
+    restart: unless-stopped
+
+  shelfmark:
+    image: ghcr.io/calibrain/shelfmark:latest
+    container_name: shelfmark
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+    ports:
+      - "${SHELFMARK_PORT}:8084"
+    restart: unless-stopped
+    networks:
+      - docker_net
+    volumes:
+      - ${DATA_FOLDER}/media/books:/books # Default destination for book downloads
+      - ${CONFIG_FOLDER}/shelfmark:/config # App configuration
+      # Required for torrent / usenet - path must match your download client's volume exactly
+      - ${DATA_FOLDER}/usenet/downloads/books:/usenet_books # usenet download location
+
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    networks:
+      - media_net
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - UMASK=${UMASK}
+    ports:
+      - "${SONARR_PORT}:8989"
+    volumes:
+      - ${CONFIG_FOLDER}/sonarr:/config
+      - ${DATA_FOLDER}:/data
+    restart: unless-stopped
+
+  soulseek:
+    image: slskd/slskd
+    container_name: soulseek
+    networks:
+      - soulseek_net
+    ports:
+      - "${PORT_HTTP}:5030"
+      - "${PORT_HTTPS}:5031"
+      - "50300:50300"
+    environment:
+      - SLSKD_REMOTE_CONFIGURATION=true
+    volumes:
+      - ${CONFIG_FOLDER}/soulseek:/app
+    restart: unless-stopped
+
+  suggestarr:
+    image: ciuse99/suggestarr:latest
+    container_name: SuggestArr
+    restart: always
+    networks:
+      - docker_net
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    ports:
+      - "${SUGGESTARR_PORT}:5000"
+    volumes:
+      - ${CONFIG_FOLDER}/suggestarr:/app/config/config_files
+    environment:
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+
+  swiparr:
+    image: ghcr.io/m3sserstudi0s/swiparr:latest
+    container_name: swiparr
+    restart: unless-stopped
+    networks:
+      - docker_net
+    environment:
+      - JELLYFIN_URL=${URL_SWIPARR}
+      # - JELLYFIN_PUBLIC_URL=https://jellyfin.yourdomain.com
+    volumes:
+      - ${CONFIG_FOLDER}/swiparr/swiparr-data:/app/data
+    ports:
+      - "${SWIPARR_PORT}:4321"
+
+networks:
+  media_net:
+    external: true
+  docker_net:
+    external: true
+  nzbdav_vpn_net:
+    driver: bridge
+  soulseek_net:
+    driver: bridge
