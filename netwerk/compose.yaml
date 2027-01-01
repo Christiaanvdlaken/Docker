@@ -84,16 +84,16 @@ services:
     volumes:
       - ${CONFIG_FOLDER}/searxng-valkey:/data/
 
-  linkwarden:
-    image: ghcr.io/linkwarden/linkwarden:latest
-    container_name: linkwarden
-    ports:
-      - "3001:3000"
-    volumes:
-      - ${CONFIG_FOLDER}/linkwarden:/data
-    environment:
-      - TZ=${TZ}
-    restart: unless-stopped
+  # linkwarden:
+  #   image: ghcr.io/linkwarden/linkwarden:latest
+  #   container_name: linkwarden
+  #   ports:
+  #     - "3001:3000"
+  #   volumes:
+  #     - ${CONFIG_FOLDER}/linkwarden:/data
+  #   environment:
+  #     - TZ=${TZ}
+  #   restart: unless-stopped
 
   tailscale:
     image: tailscale/tailscale:latest
